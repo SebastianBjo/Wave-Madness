@@ -42,6 +42,45 @@ BASE_ENEMY_SPEED = 2
 BASE_ENEMY_SPAWN_TIME = 2000  # milliseconds
 BASE_ENEMIES_PER_WAVE = 5
 
+WEAPONS = {
+    "pistol": {
+        "label": "Pistol",
+        "damage": 12,
+        "cooldown": 400,
+        "bullet_speed": 9,
+        "pellets": 1,
+        "spread": 0.0,
+        "quirk": "Reliable, accurate, and steady.",
+    },
+    "rifle": {
+        "label": "Rifle",
+        "damage": 18,
+        "cooldown": 210,
+        "bullet_speed": 10,
+        "pellets": 1,
+        "spread": 0.12,
+        "quirk": "Fast, precise shots with light recoil.",
+    },
+    "shotgun": {
+        "label": "Shotgun",
+        "damage": 8,
+        "cooldown": 700,
+        "bullet_speed": 8,
+        "pellets": 6,
+        "spread": 0.8,
+        "quirk": "Bursts multiple pellets and excels at close range.",
+    },
+    "minigun": {
+        "label": "Minigun",
+        "damage": 5,
+        "cooldown": 90,
+        "bullet_speed": 9,
+        "pellets": 1,
+        "spread": 0.25,
+        "quirk": "Blazing fire rate but overheats after sustained use.",
+    },
+}
+
 # Setup clock
 clock = pygame.time.Clock()
 
@@ -55,6 +94,7 @@ def draw_text(text, x, y, font=font_small, color=WHITE):
     img = font.render(text, True, color)
     screen.blit(img, (x, y))
 
+
 def draw_health_bar(x, y, current_health, max_health, width=150, height=20):
     """Draw a health bar"""
     # Background
@@ -65,6 +105,7 @@ def draw_health_bar(x, y, current_health, max_health, width=150, height=20):
     # Border
     pygame.draw.rect(screen, WHITE, (x, y, width, height), 2)
 
+
 def draw_button(x, y, width, height, text, font=font_small, hover=False):
     """Draw a button and return its rect"""
     color = (100, 100, 200) if hover else (50, 50, 150)
@@ -74,6 +115,7 @@ def draw_button(x, y, width, height, text, font=font_small, hover=False):
     text_rect = text_img.get_rect(center=(x + width//2, y + height//2))
     screen.blit(text_img, text_rect)
     return pygame.Rect(x, y, width, height)
+
 
 # Player class
 class Player:
@@ -87,11 +129,27 @@ class Player:
         self.health = PLAYER_MAX_HEALTH
         self.max_health = PLAYER_MAX_HEALTH
         self.currency = 0
+        self.weapon_name = "pistol"
+        self.weapon_heat = 0
         self.upgrades = {
             'fire_rate': 1,  # multiplier
             'damage': 1,
             'health': 0,  # additional health from upgrades
         }
+
+    def update_weapon_state(self):
+        if self.weapon_name == "minigun":
+            self.weapon_heat = max(0, self.weapon_heat - 0.6)
+        else:
+            self.weapon_heat = max(0, self.weapon_heat - 0.2)
+
+    def change_weapon(self, weapon_name):
+        if weapon_name in WEAPONS:
+            self.weapon_name = weapon_name
+            self.weapon_heat = min(100, self.weapon_heat)
+
+    def get_weapon_stats(self):
+        return WEAPONS[self.weapon_name]
 
     def move(self, keys_pressed):
         dir_x, dir_y = 0, 0
@@ -108,7 +166,7 @@ class Player:
             dir_vector = dir_vector.normalize()
             self.rect.x += dir_vector.x * self.speed
             self.rect.y += dir_vector.y * self.speed
-        
+
         # Keep player in bounds
         self.rect.x = max(0, min(self.rect.x, WIDTH - PLAYER_SIZE))
         self.rect.y = max(0, min(self.rect.y, HEIGHT - PLAYER_SIZE))
@@ -131,21 +189,45 @@ class Player:
                 self.rect.x += direction.x * DASH_DISTANCE
                 self.rect.y += direction.y * DASH_DISTANCE
                 self.last_dash_time = now
-        
+
         # Keep player in bounds
         self.rect.x = max(0, min(self.rect.x, WIDTH - PLAYER_SIZE))
         self.rect.y = max(0, min(self.rect.y, HEIGHT - PLAYER_SIZE))
 
     def shoot(self, mouse_pos, bullets):
         now = pygame.time.get_ticks()
-        effective_cooldown = self.shoot_cooldown / self.upgrades['fire_rate']
-        if now - self.last_shot_time >= effective_cooldown:
-            direction = pygame.Vector2(mouse_pos) - pygame.Vector2(self.rect.center)
-            if direction.length() != 0:
-                direction = direction.normalize()
-                damage = BASE_DAMAGE * self.upgrades['damage']
-                bullets.append(Bullet(self.rect.centerx, self.rect.centery, direction, damage))
+        weapon = self.get_weapon_stats()
+        cooldown = (weapon["cooldown"] / self.upgrades['fire_rate'])
+
+        if self.weapon_name == "minigun" and self.weapon_heat >= 100:
+            return
+
+        if now - self.last_shot_time >= cooldown:
+            target_vector = pygame.Vector2(mouse_pos) - pygame.Vector2(self.rect.center)
+            if target_vector.length() != 0:
+                base_direction = target_vector.normalize()
+                for pellet_index in range(weapon["pellets"]):
+                    angle_offset = 0
+                    if weapon["pellets"] > 1:
+                        angle_offset = random.uniform(-weapon["spread"], weapon["spread"])
+                    angle = math.atan2(base_direction.y, base_direction.x) + angle_offset
+                    direction = pygame.Vector2(math.cos(angle), math.sin(angle))
+                    damage = weapon["damage"] * self.upgrades['damage']
+                    if weapon["pellets"] > 1:
+                        damage *= 0.85
+
+                    bullets.append(Bullet(
+                        self.rect.centerx,
+                        self.rect.centery,
+                        direction,
+                        damage,
+                        speed=weapon["bullet_speed"]
+                    ))
+
                 self.last_shot_time = now
+
+                if self.weapon_name == "minigun":
+                    self.weapon_heat = min(100, self.weapon_heat + 18)
 
     def take_damage(self, damage):
         self.health -= damage
@@ -158,12 +240,13 @@ class Player:
         pygame.draw.rect(screen, PLAYER_COLOR, self.rect)
         pygame.draw.circle(screen, WHITE, self.rect.center, PLAYER_SIZE // 2, 2)
 
+
 # Bullet class
 class Bullet:
-    def __init__(self, x, y, direction, damage=BASE_DAMAGE):
+    def __init__(self, x, y, direction, damage=BASE_DAMAGE, speed=BULLET_SPEED):
         self.rect = pygame.Rect(x, y, 5, 5)
         self.direction = direction
-        self.speed = BULLET_SPEED
+        self.speed = speed
         self.damage = damage
 
     def update(self):
@@ -172,6 +255,7 @@ class Bullet:
 
     def draw(self):
         pygame.draw.rect(screen, BULLET_COLOR, self.rect)
+
 
 # Enemy class
 class Enemy:
@@ -204,6 +288,7 @@ class Enemy:
         # Draw health bar above enemy
         health_bar_width = ENEMY_SIZE
         draw_health_bar(self.rect.x, self.rect.y - 8, self.health, self.max_health, health_bar_width, 4)
+
 
 # Shop class
 class Shop:
@@ -289,6 +374,7 @@ class Shop:
             return True
         return False
 
+
 # Main game function
 def main():
     player = Player()
@@ -317,6 +403,14 @@ def main():
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_q:
                     shop.visible = not shop.visible
+                elif event.key == pygame.K_1:
+                    player.change_weapon("pistol")
+                elif event.key == pygame.K_2:
+                    player.change_weapon("rifle")
+                elif event.key == pygame.K_3:
+                    player.change_weapon("shotgun")
+                elif event.key == pygame.K_4:
+                    player.change_weapon("minigun")
                 elif event.key == pygame.K_r and game_over:
                     # Reset game
                     player = Player()
@@ -341,6 +435,7 @@ def main():
 
         if not game_over and not shop.visible:
             keys_pressed = pygame.key.get_pressed()
+            player.update_weapon_state()
 
             # Movement
             player.move(keys_pressed)
@@ -414,6 +509,12 @@ def main():
         draw_text(f"Enemies Killed: {enemies_killed_this_wave}/{enemies_needed_for_wave}", 10, 65, font_small)
         draw_text(f"Gold: {player.currency}", WIDTH - 200, 10, font_medium, GOLD_COLOR)
 
+        current_weapon = WEAPONS[player.weapon_name]
+        draw_text(f"Weapon: {current_weapon['label']} (1-4 to swap)", 10, 150, font_medium)
+        draw_text(current_weapon["quirk"], 10, 180, font_small, (200, 200, 200))
+        if player.weapon_name == "minigun":
+            draw_text(f"Heat: {int(player.weapon_heat)}%", 10, 205, font_small, (255, 180, 50))
+
         # Draw player health bar
         draw_text("Health:", 10, 90, font_small)
         draw_health_bar(10, 110, player.health, player.max_health, 200, 25)
@@ -439,6 +540,7 @@ def main():
         pygame.display.flip()
 
     pygame.quit()
+
 
 if __name__ == "__main__":
     main()
